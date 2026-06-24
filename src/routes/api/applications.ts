@@ -1,6 +1,8 @@
 import { createAPIFileRoute } from "@tanstack/react-start/api";
 import { applicationSchema, cvFileSchema } from "@/lib/validators/application.schema";
-import { uploadCvPlaceholder } from "@/lib/storage/cv-storage";
+import { uploadCvToSupabase, deleteCvFromSupabase } from "@/lib/storage/cv-storage";
+import { insertApplication, updateEmailStatus } from "@/lib/database/applications";
+import { sendHrNotification } from "@/lib/mail/send-hr-notification";
 
 export const APIRoute = createAPIFileRoute("/api/applications")({
   POST: async ({ request }) => {
@@ -53,7 +55,8 @@ export const APIRoute = createAPIFileRoute("/api/applications")({
         );
       }
 
-      const cvValidation = cvFileSchema.safeParse(cvFile);
+      const file = cvFile as File;
+      const cvValidation = cvFileSchema.safeParse(file);
       if (!cvValidation.success) {
         return new Response(
           JSON.stringify({ success: false, error: cvValidation.error.errors[0].message }),
@@ -64,19 +67,73 @@ export const APIRoute = createAPIFileRoute("/api/applications")({
         );
       }
 
-      // Handle File storage
-      const storageResult = await uploadCvPlaceholder(cvFile as File, {
-        fullName: parsedData.data.fullName,
-        phone: parsedData.data.phone,
-        email: parsedData.data.email,
-      });
+      // 1. Upload CV to Supabase Storage
+      let storageResult;
+      try {
+        storageResult = await uploadCvToSupabase(file);
+      } catch (e) {
+        console.error("Storage Error:", e instanceof Error ? e.message : String(e));
+        return new Response(
+          JSON.stringify({ success: false, error: "Lỗi tải lên CV. Vui lòng thử lại sau." }),
+          {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
 
-      // Handle DB save (mocked)
-      console.log("--- DB RECORD SIMULATION ---");
-      console.log("Saving application for:", parsedData.data.fullName);
-      console.log("CV Link:", storageResult.cvUrl);
-      console.log("----------------------------");
+      // 2. Insert Application Record to DB
+      let dbRecord;
+      try {
+        dbRecord = await insertApplication({
+          full_name: parsedData.data.fullName,
+          phone: parsedData.data.phone,
+          email: parsedData.data.email,
+          experience: parsedData.data.experience,
+          message: parsedData.data.message,
+          consent: parsedData.data.consent,
+          cv_file_name: file.name,
+          cv_file_type: file.type || "application/octet-stream",
+          cv_file_size: file.size,
+          cv_storage_path: storageResult.storagePath,
+          source: "landing_page",
+        });
+      } catch (e) {
+        console.error("Database Insert Error:", e instanceof Error ? e.message : String(e));
+        // Rollback CV in storage if DB insert fails to prevent orphans
+        await deleteCvFromSupabase(storageResult.storagePath);
+        return new Response(
+          JSON.stringify({ success: false, error: "Lỗi lưu trữ hồ sơ. Vui lòng thử lại sau." }),
+          {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
 
+      // 3. Send Notification Email to HR
+      try {
+        await sendHrNotification({
+          fullName: parsedData.data.fullName,
+          phone: parsedData.data.phone,
+          email: parsedData.data.email,
+          experience: parsedData.data.experience,
+          message: parsedData.data.message,
+          cvSignedUrl: storageResult.signedUrl,
+        });
+
+        // Email success -> Update DB status
+        await updateEmailStatus(dbRecord.id, "sent");
+      } catch (e) {
+        console.warn(
+          "Email Sending Failed (Fallback to success):",
+          e instanceof Error ? e.message : String(e),
+        );
+        // Email failed -> Update DB status, but DON'T fail the request for the user
+        await updateEmailStatus(dbRecord.id, "failed", e instanceof Error ? e.message : String(e));
+      }
+
+      // 4. Return Success
       return new Response(
         JSON.stringify({ success: true, message: "Application submitted successfully." }),
         {
@@ -85,7 +142,7 @@ export const APIRoute = createAPIFileRoute("/api/applications")({
         },
       );
     } catch (error) {
-      console.error("API error:", error);
+      console.error("Unhandled API error:", error instanceof Error ? error.message : String(error));
       return new Response(JSON.stringify({ success: false, error: "Internal Server Error" }), {
         status: 500,
         headers: { "Content-Type": "application/json" },

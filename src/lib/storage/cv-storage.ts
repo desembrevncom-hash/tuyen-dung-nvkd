@@ -1,33 +1,53 @@
-export async function uploadCvPlaceholder(
-  file: File,
-  applicantData: { fullName: string; phone: string; email?: string },
-) {
-  // Extract metadata
-  const metadata = {
-    fileName: file.name,
-    fileType: file.type || "unknown",
-    fileSize: `${(file.size / 1024 / 1024).toFixed(2)} MB`,
-    submittedAt: new Date().toISOString(),
-    applicant: {
-      fullName: applicantData.fullName,
-      phone: applicantData.phone,
-      email: applicantData.email || "N/A",
-    },
-  };
+import { supabaseAdmin } from "../supabase/server";
 
-  // Log only metadata to console, no binary data
-  console.log("--- NEW CV SUBMITTED (METADATA ONLY) ---");
-  console.dir(metadata, { depth: null });
-  console.log("----------------------------------------");
+const BUCKET_NAME = process.env.SUPABASE_STORAGE_BUCKET || "candidate-cvs";
+const SIGNED_URL_EXPIRES_IN = parseInt(process.env.CV_SIGNED_URL_EXPIRES_IN || "604800", 10);
 
-  // Simulate network delay
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+export async function uploadCvToSupabase(file: File) {
+  // Extract ArrayBuffer and convert to Node Buffer
+  const arrayBuffer = await file.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
 
-  // Return fake URL/Key for now.
-  // In the future, this will be replaced with actual Supabase Storage or S3 upload logic.
-  const fakeStorageKey = `cv_${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, "_")}`;
+  const safeName = file.name.replace(/[^a-zA-Z0-9.-]/g, "_");
+  const storagePath = `${Date.now()}_${safeName}`;
+
+  // Upload to Supabase Storage
+  const { data, error } = await supabaseAdmin.storage
+    .from(BUCKET_NAME)
+    .upload(storagePath, buffer, {
+      contentType: file.type || "application/octet-stream",
+      upsert: false,
+    });
+
+  if (error) {
+    throw new Error(`Upload CV failed: ${error.message}`);
+  }
+
+  // Create signed URL
+  const { data: signedUrlData, error: signedUrlError } = await supabaseAdmin.storage
+    .from(BUCKET_NAME)
+    .createSignedUrl(data.path, SIGNED_URL_EXPIRES_IN);
+
+  if (signedUrlError) {
+    throw new Error(`Create signed URL failed: ${signedUrlError.message}`);
+  }
+
   return {
-    cvUrl: `https://fake-storage.hyunjin.vn/uploads/${fakeStorageKey}`,
-    storageKey: fakeStorageKey,
+    storagePath: data.path,
+    signedUrl: signedUrlData.signedUrl,
   };
+}
+
+export async function deleteCvFromSupabase(storagePath: string) {
+  try {
+    const { error } = await supabaseAdmin.storage.from(BUCKET_NAME).remove([storagePath]);
+
+    if (error) {
+      console.warn(`⚠️ Failed to delete orphaned CV [${storagePath}]: ${error.message}`);
+    }
+  } catch (err) {
+    console.warn(
+      `⚠️ Unexpected error while deleting orphaned CV [${storagePath}]: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }

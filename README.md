@@ -1,6 +1,7 @@
-# Tuyển Dụng HYUNJIN C&T (Landing Page MVP)
+# Tuyển Dụng HYUNJIN C&T (Landing Page MVP - Phase 2)
 
 Trang web ứng tuyển việc làm cho công ty HYUNJIN C&T, xây dựng trên React, Vite, Tailwind CSS, và TanStack Start.
+Đã tích hợp Backend Production sử dụng Supabase (PostgreSQL + Storage) và Resend (Email).
 
 ## Chạy ứng dụng (Development)
 
@@ -25,22 +26,51 @@ npm run build
 npm run start
 ```
 
-_Lưu ý: Trong quá trình build, có thể xuất hiện warning `does not export a Route` đối với file `api/applications.ts`. Đây là một warning cấu hình mặc định của `@lovable.dev/vite-tanstack-config` và hoàn toàn vô hại đối với hoạt động của API._
-
 ## Cấu hình Môi Trường (.env)
 
-Vui lòng tạo file `.env` dựa trên file `.env.example`. Không bao giờ commit file `.env` chứa secret thật lên git.
+Vui lòng tạo file `.env` dựa trên file `.env.example`. Không bao giờ commit file `.env` chứa secret thật lên git. Đặc biệt `SUPABASE_SERVICE_ROLE_KEY` chỉ được dùng ở môi trường server-side, không bao giờ prefix bằng `VITE_`.
 
-## Cách Test Form Ứng Tuyển
+## Database Schema (Supabase PostgreSQL)
 
-1. Chạy `npm run dev` và mở trang trên trình duyệt.
-2. Thử nhấn "Gửi" mà không điền thông tin để xem Zod validation báo lỗi tiếng Việt.
-3. Điền đủ các thông tin bắt buộc, tải lên 1 file có đuôi khác (VD: `.jpg`) hoặc file quá 10MB để thử nghiệm việc bị từ chối file.
-4. Tải lên 1 file hợp lệ (PDF/DOC) và nhấn gửi. Nút bấm sẽ đổi thành trạng thái "Loading" và sau đó hiện thông báo thành công.
-5. Kiểm tra log ở server terminal, bạn sẽ thấy ứng dụng in ra siêu dữ liệu của CV thay vì file buffer thực sự.
+Vui lòng chạy mã SQL sau trong SQL Editor của Supabase để tạo bảng ứng viên:
 
-## TODOs for Production (Việc cần làm tiếp theo)
+```sql
+create table public.applications (
+  id uuid primary key default gen_random_uuid(),
+  full_name text not null,
+  phone text not null,
+  email text null,
+  experience text null,
+  message text null,
+  consent boolean not null default false,
+  cv_file_name text not null,
+  cv_file_type text not null,
+  cv_file_size integer not null,
+  cv_storage_path text not null,
+  status text not null default 'new',
+  source text default 'landing_page',
+  email_status text not null default 'pending',
+  email_error text null,
+  emailed_at timestamptz null,
+  created_at timestamptz default now()
+);
 
-- **Database Connection**: Gắn logic DB thật vào `src/routes/api/applications.ts` thay cho console.log.
-- **Cloud Storage**: Implement file lưu trữ (S3/Supabase Storage) vào `src/lib/storage/cv-storage.ts`. **Tuyệt đối không lưu CV vào thư mục `public` của dự án để đảm bảo quyền riêng tư của ứng viên.**
-- **Email/SMS Service**: Tích hợp gửi email thông báo tự động (thông qua Resend/Sendgrid) khi có người vừa nộp form thành công.
+-- Bảo mật: Bật Row Level Security (RLS) và không cấp quyền anon.
+-- API Backend sử dụng Service Role Key nên vẫn insert bình thường mà không cần public data.
+alter table public.applications enable row level security;
+```
+
+## Storage Setup (Supabase Storage)
+
+1. Tạo một bucket tên là `candidate-cvs`.
+2. Đảm bảo bucket này được đặt ở chế độ **Private** (không check ô "Public bucket").
+3. Không cần thêm Storage Policies cho anon/authenticated vì API Backend dùng Service Role Key để upload và sinh Signed URL.
+
+## Flow Hoạt Động (Production)
+
+1. Ứng viên nộp form.
+2. Zod Server-side bắt lỗi (nếu có).
+3. Hệ thống Upload CV vào bucket `candidate-cvs` (Private) và tạo một _Signed URL_ hết hạn sau 7 ngày.
+4. Hệ thống insert dữ liệu ứng viên vào bảng `applications` (lưu kèm storage path của CV).
+5. Hệ thống gọi Resend gửi email cho HR kèm Signed URL để tải CV.
+6. Nếu có lỗi mạng không gửi được email, trạng thái `email_status` trong DB sẽ chuyển sang `failed`, nhưng ứng viên vẫn nhận được thông báo nộp hồ sơ thành công (vì hồ sơ đã lưu an toàn ở bước 4). Nếu trong quá trình chèn Database (bước 4) xảy ra lỗi, hệ thống sẽ tự động xóa file CV đã lưu tạm ở bước 3 để dọn dẹp.
