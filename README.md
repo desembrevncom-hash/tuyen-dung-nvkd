@@ -74,3 +74,24 @@ alter table public.applications enable row level security;
 4. Hệ thống insert dữ liệu ứng viên vào bảng `applications` (lưu kèm storage path của CV).
 5. Hệ thống gọi Resend gửi email cho HR kèm Signed URL để tải CV.
 6. Nếu có lỗi mạng không gửi được email, trạng thái `email_status` trong DB sẽ chuyển sang `failed`, nhưng ứng viên vẫn nhận được thông báo nộp hồ sơ thành công (vì hồ sơ đã lưu an toàn ở bước 4). Nếu trong quá trình chèn Database (bước 4) xảy ra lỗi, hệ thống sẽ tự động xóa file CV đã lưu tạm ở bước 3 để dọn dẹp.
+
+## Hướng Dẫn Deploy (Vercel)
+
+Dự án này đã được cấu hình tương thích hoàn toàn với Vercel (sử dụng Vercel Build Output API thông qua cấu hình trong vite.config.ts).
+**Lưu ý quan trọng**: Vì giới hạn payload của Vercel Serverless Functions (khoảng 4.5MB), **kích thước CV tối đa cho phép trên phiên bản này là 4MB**. (Nếu cần 10MB+, cần đổi sang cơ chế upload trực tiếp từ Frontend lên Supabase Storage thông qua presigned URL).
+
+Các bước deploy:
+1. Đẩy code lên GitHub repository.
+2. Đăng nhập vào [Vercel](https://vercel.com/) và tạo Project mới, chọn Import từ GitHub Repo.
+3. Trong phần **Configure Project** (hoặc ở tab Settings > General nếu đã tạo project):
+   - **Framework Preset**: Bắt buộc chọn **Other** (KHÔNG chọn Vite).
+   - **Build Command**: `npm run build`
+   - **Output Directory**: Bắt buộc **để trống** (Không được điền `dist`). Vercel sẽ tự động đọc thư mục `.vercel/output` ẩn.
+4. Phần **Environment Variables**, hãy thêm toàn bộ các key sau (bắt buộc):
+   - `SUPABASE_URL`: (Vd: https://xxxx.supabase.co)
+   - `SUPABASE_SERVICE_ROLE_KEY`: (Service Role Key bảo mật)
+   - `SUPABASE_STORAGE_BUCKET`: `candidate-cvs`
+   - `RESEND_API_KEY`: (Key của Resend)
+   - `HR_NOTIFICATION_EMAIL`: (Email của HR, vd: tuyendung.hjcnt.vn@gmail.com)
+   - `CV_SIGNED_URL_EXPIRES_IN`: `604800`
+5. Bấm **Deploy**. Nếu bạn lỡ quên thêm env trước khi deploy, hãy thêm xong rồi chọn _Redeploy_ nhé.

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Mail, Upload, Send, Loader2 } from "lucide-react";
+import { Mail, Upload, Send, Loader2, FileText, X } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -37,34 +37,43 @@ function Field({
 
 export function ApplyForm() {
   const [submitState, setSubmitState] = useState<"idle" | "loading" | "success" | "error">("idle");
-  const [apiError, setApiError] = useState<string | null>(null);
+  const [cvError, setCvError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
 
   const {
     register,
     handleSubmit,
     formState: { errors },
     reset,
+    watch,
+    setValue,
   } = useForm<ApplicationFormValues>({
     resolver: zodResolver(applicationSchema),
   });
 
+  const cvFiles = watch("cv");
+  // react-hook-form on file inputs returns a FileList. We extract the first file.
+  const selectedFile =
+    cvFiles && (cvFiles as unknown as FileList).length > 0
+      ? (cvFiles as unknown as FileList)[0]
+      : null;
+
   const onSubmit = async (data: ApplicationFormValues) => {
     try {
       setSubmitState("loading");
-      setApiError(null);
+      setCvError(null);
+      setServerError(null);
 
       // Validate CV file manually since it's not strictly part of hook-form object
-      const fileList = data.cv as FileList;
-      if (!fileList || fileList.length === 0) {
-        setApiError("Vui lòng tải lên file CV.");
+      if (!selectedFile) {
+        setCvError("Vui lòng tải lên file CV.");
         setSubmitState("error");
         return;
       }
 
-      const file = fileList[0];
-      const cvValidation = cvFileSchema.safeParse(file);
+      const cvValidation = cvFileSchema.safeParse(selectedFile);
       if (!cvValidation.success) {
-        setApiError(cvValidation.error.errors[0].message);
+        setCvError(cvValidation.error.errors[0].message);
         setSubmitState("error");
         return;
       }
@@ -78,7 +87,7 @@ export function ApplyForm() {
       if (data.experience) formData.append("experience", data.experience);
       if (data.message) formData.append("message", data.message);
       formData.append("consent", data.consent ? "true" : "false");
-      formData.append("cv", file);
+      formData.append("cv", selectedFile);
 
       // Send to API
       const res = await fetch("/api/applications", {
@@ -86,17 +95,21 @@ export function ApplyForm() {
         body: formData,
       });
 
-      const result = await res.json();
+      const contentType = res.headers.get("content-type") || "";
+      const isJson = contentType.includes("application/json");
 
-      if (!res.ok || !result.success) {
-        throw new Error(result.error || "Có lỗi xảy ra khi nộp hồ sơ.");
+      const payload = isJson ? await res.json() : { success: false, error: await res.text() };
+
+      if (!res.ok || !payload.success) {
+        throw new Error(payload.error || "Không thể gửi hồ sơ. Vui lòng thử lại sau.");
       }
 
       setSubmitState("success");
       reset();
+      setValue("cv", null as unknown as FileList);
     } catch (err) {
       console.error(err);
-      setApiError(err instanceof Error ? err.message : "Có lỗi xảy ra. Vui lòng thử lại sau.");
+      setServerError(err instanceof Error ? err.message : "Có lỗi xảy ra. Vui lòng thử lại sau.");
       setSubmitState("error");
     }
   };
@@ -151,9 +164,9 @@ export function ApplyForm() {
             Điền thông tin bên dưới — chúng tôi sẽ phản hồi trong vòng 3 ngày làm việc.
           </p>
 
-          {apiError && (
+          {serverError && (
             <div className="mt-4 p-4 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm font-medium">
-              {apiError}
+              {serverError}
             </div>
           )}
 
@@ -238,21 +251,86 @@ export function ApplyForm() {
                     Upload CV <span className="text-primary">*</span>{" "}
                     <span className="text-muted-foreground font-normal">(PDF, DOC, DOCX)</span>
                   </label>
-                  <label className="flex items-center gap-3 rounded-xl border-2 border-dashed border-border bg-muted/40 px-4 py-5 cursor-pointer hover:border-primary/50 hover:bg-muted/70 transition">
-                    <span className="h-10 w-10 shrink-0 rounded-lg bg-primary/10 grid place-items-center">
-                      <Upload className="h-5 w-5 text-primary" />
+                  <label
+                    className={`flex items-center gap-3 rounded-xl border-2 border-dashed ${cvError ? "border-destructive/50 bg-destructive/5 hover:border-destructive hover:bg-destructive/10" : "border-border bg-muted/40 hover:border-primary/50 hover:bg-muted/70"} px-4 py-5 cursor-pointer transition`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const files = e.dataTransfer.files;
+                      if (files && files.length > 0) {
+                        // Use setValue to manually update RHF field for drops
+                        setValue("cv", files as unknown as FileList, { shouldValidate: true });
+                        setCvError(null);
+                      }
+                    }}
+                  >
+                    <span
+                      className={`h-10 w-10 shrink-0 rounded-lg ${cvError ? "bg-destructive/10" : "bg-primary/10"} grid place-items-center`}
+                    >
+                      {selectedFile ? (
+                        <FileText
+                          className={`h-5 w-5 ${cvError ? "text-destructive" : "text-primary"}`}
+                        />
+                      ) : (
+                        <Upload
+                          className={`h-5 w-5 ${cvError ? "text-destructive" : "text-primary"}`}
+                        />
+                      )}
                     </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium">Kéo thả file hoặc nhấn để chọn</div>
-                      <div className="text-xs text-muted-foreground">Tối đa 10MB</div>
+
+                    <div className="min-w-0 flex-1">
+                      {selectedFile ? (
+                        <>
+                          <div
+                            className={`text-sm font-medium truncate ${cvError ? "text-destructive" : "text-foreground"}`}
+                          >
+                            Đã chọn: {selectedFile.name}
+                          </div>
+                          <div
+                            className={`text-xs ${cvError ? "text-destructive/70" : "text-muted-foreground"}`}
+                          >
+                            {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-sm font-medium text-foreground">
+                            Kéo thả file hoặc nhấn để chọn
+                          </div>
+                          <div className="text-xs text-muted-foreground">Tối đa 4MB</div>
+                        </>
+                      )}
                     </div>
+
+                    {selectedFile && (
+                      <button
+                        type="button"
+                        className="p-2 hover:bg-muted rounded-full transition"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setValue("cv", null as unknown as FileList, { shouldValidate: true });
+                          setCvError(null);
+                        }}
+                      >
+                        <X className="h-4 w-4 text-muted-foreground" />
+                      </button>
+                    )}
+
                     <input
                       type="file"
                       accept=".pdf,.doc,.docx"
                       className="hidden"
-                      {...register("cv")}
+                      {...register("cv", {
+                        onChange: () => {
+                          // Clear error when file is selected via click
+                          setCvError(null);
+                        },
+                      })}
                     />
                   </label>
+                  {cvError && <p className="mt-1.5 text-sm text-destructive">{cvError}</p>}
                 </div>
 
                 <div className="sm:col-span-2">

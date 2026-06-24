@@ -9,9 +9,12 @@ if (!supabaseUrl || !supabaseServiceRoleKey) {
 
 // Create a single supabase admin client for interacting with the database
 // This uses the service role key and MUST NOT be exposed to the frontend.
-export const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey, {
-  auth: {
-    autoRefreshToken: false,
-    persistSession: false,
-  },
-});
+export const supabaseAdmin =
+  supabaseUrl && supabaseServiceRoleKey
+    ? createClient(supabaseUrl, supabaseServiceRoleKey, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+        },
+      })
+    : null;

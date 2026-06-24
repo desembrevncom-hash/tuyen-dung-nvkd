@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+export const MAX_FILE_SIZE = 4 * 1024 * 1024; // 4MB
 export const ACCEPTED_FILE_TYPES = [
   "application/pdf",
   "application/msword",
@@ -21,7 +21,7 @@ export const applicationSchema = z.object({
 
 export const cvFileSchema = z
   .custom<File>((val) => val instanceof File, "Vui lòng tải lên file CV hợp lệ.")
-  .refine((file) => file.size <= MAX_FILE_SIZE, "Kích thước file tối đa là 10MB.")
+  .refine((file) => file.size <= MAX_FILE_SIZE, "Kích thước file tối đa là 4MB.")
   .refine(
     (file) =>
       ACCEPTED_FILE_TYPES.includes(file.type) ||

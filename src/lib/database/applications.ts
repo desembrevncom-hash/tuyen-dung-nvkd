@@ -15,6 +15,9 @@ export type ApplicationInsert = {
 };
 
 export async function insertApplication(data: ApplicationInsert) {
+  if (!supabaseAdmin) {
+    throw new Error("Cấu hình Supabase bị thiếu. Không thể lưu hồ sơ.");
+  }
   const { data: insertedData, error } = await supabaseAdmin
     .from("applications")
     .insert([
@@ -39,6 +42,8 @@ export async function updateEmailStatus(
   status: "sent" | "failed",
   errorMessage?: string,
 ) {
+  if (!supabaseAdmin) return;
+
   const updateData: Record<string, unknown> = {
     email_status: status,
   };
