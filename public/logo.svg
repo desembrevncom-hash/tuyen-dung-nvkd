@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 180">
+  <defs>
+    <style>
+      .text {
+        font-family: "Playfair Display", "Times New Roman", serif;
+        font-size: 110px;
+        fill: #000;
+        letter-spacing: 6px;
+      }
+    </style>
+  </defs>
+  
+  <g transform="translate(415, 45)">
+    <circle cx="0" cy="0" r="24" fill="#fbbd9e" opacity="0.9" />
+    <circle cx="26" cy="0" r="24" fill="#f5865b" opacity="0.9" />
+    <circle cx="52" cy="0" r="24" fill="#f05b22" opacity="0.9" />
+  </g>
+  
+  <text x="300" y="140" class="text" text-anchor="middle">HYUNJIN</text>
+</svg>
